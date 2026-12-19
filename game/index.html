@@ -1,0 +1,1022 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Peach Sky Post — 12 Routes, 6 Planes, 3 Modes</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23ffe3c2'/%3E%3Cellipse cx='32' cy='36' rx='22' ry='9' fill='%23ff8a5c'/%3E%3Cpath d='M18 36 L8 24 L16 24 L24 34 Z' fill='%232f7f8f'/%3E%3Ccircle cx='44' cy='32' r='5' fill='%23fff6e8'/%3E%3C/svg%3E">
+<style>
+  html,body{margin:0;padding:0;background:#ffe9d2;font-family:"Trebuchet MS","Segoe UI",system-ui,sans-serif}
+  #wrap{min-height:100vh;display:flex;align-items:center;justify-content:center;background:linear-gradient(180deg,#bfe8f5 0%,#ffe9d2 70%,#ffd9ae 100%)}
+  canvas{display:block;width:min(100vw,177.78vh);height:auto;aspect-ratio:16/9;box-shadow:0 18px 60px rgba(146,84,32,.35);border-radius:6px;touch-action:none;cursor:pointer}
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="cv" width="1280" height="720"></canvas></div>
+<script>
+"use strict";
+/* ============================================================
+   PEACH SKY POST — a bright mail-plane flight game.
+   12 routes · 6 unlockable planes · 3 modes (Route / Time Trial
+   / Cargo Run) · golden rings, parachute cargo, fuel cans,
+   storm clouds, birds and floating islands.
+   Controls: W/S or Up/Down climb & dive, A/D or Left/Right
+   throttle, Shift/Space boost, P pause, R restart, M mute.
+   Mouse / touch: hold and drag to steer toward your pointer.
+   ============================================================ */
+const cv = document.getElementById("cv");
+const ctx = cv.getContext("2d");
+const W = 1280, H = 720;
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const lerp = (a, b, t) => a + (b - a) * t;
+function mulberry(seed) {
+  let s = seed >>> 0;
+  return function () {
+    s |= 0; s = (s + 0x6D2B79F5) | 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/* ---------------- inventory: 6 planes ---------------- */
+const PLANES = [
+  { name: "Sparrow",         body: "#ff8a5c", wing: "#2f7f8f", trim: "#fff3df", speed: 300, agility: 1.00, hearts: 3, tank: 100, unlock: 0,
+    blurb: "The trusty first mail plane. Balanced and forgiving." },
+  { name: "Peach Glider",    body: "#ffb37e", wing: "#e2607a", trim: "#fff8ec", speed: 285, agility: 1.18, hearts: 3, tank: 115, unlock: 3,
+    blurb: "Long soft wings. Floats through ring arcs with ease." },
+  { name: "Mint Dart",       body: "#7fd6b2", wing: "#2f7f8f", trim: "#f2fff8", speed: 345, agility: 1.10, hearts: 3, tank: 95,  unlock: 7,
+    blurb: "A quick green dart built for Time Trial clocks." },
+  { name: "Cargo Mule",      body: "#f2c14e", wing: "#b5651d", trim: "#fff6df", speed: 275, agility: 0.88, hearts: 5, tank: 130, unlock: 12,
+    blurb: "Slow, sturdy, five hearts and a huge tank. Cargo king." },
+  { name: "Storm Kite",      body: "#8fb8e8", wing: "#5b5fc7", trim: "#eef4ff", speed: 330, agility: 1.22, hearts: 4, tank: 110, unlock: 18,
+    blurb: "Dances in turbulence. Storm clouds barely slow it." },
+  { name: "Golden Albatross",body: "#ffd94d", wing: "#e07b39", trim: "#fffbe8", speed: 365, agility: 1.15, hearts: 4, tank: 125, unlock: 26,
+    blurb: "The legend of the post office. Fast, grand, golden." },
+];
+
+/* ---------------- inventory: 12 routes ---------------- */
+const PALETTES = [
+  { top:"#a8dcf2", mid:"#d8f1f8", bot:"#ffe9d2", sun:"#ffd94d", hill1:"#9fd8b4", hill2:"#6fbf8a", ground:"#7cc48f" },
+  { top:"#9fd4f0", mid:"#cdeffb", bot:"#fff0d6", sun:"#ffcf4d", hill1:"#a8dcb0", hill2:"#77c48d", ground:"#82c993" },
+  { top:"#b5e3f7", mid:"#e2f6ec", bot:"#ffedd8", sun:"#ffd94d", hill1:"#93d6c0", hill2:"#5fb598", ground:"#6fbf96" },
+  { top:"#a5d8f5", mid:"#ffe3c2", bot:"#ffd9ae", sun:"#ffb347", hill1:"#a9d69a", hill2:"#74b978", ground:"#7fbf7d" },
+  { top:"#98cdf2", mid:"#d5eefb", bot:"#ffe6cf", sun:"#ffd94d", hill1:"#9fd8b4", hill2:"#63b184", ground:"#74bf8c" },
+  { top:"#b8e6f2", mid:"#e8f7e3", bot:"#fff0d6", sun:"#ffe066", hill1:"#b0dc9e", hill2:"#7cc47f", ground:"#86c98a" },
+];
+const ROUTES = [
+  { name:"Sunrise Lane",    from:"Peachfield",  to:"Apricot Bay",  dist:1500, storm:0.00, birds:0.35, islands:0.20, wind:0.0, cargo:3 },
+  { name:"Orchard Drift",   from:"Apricot Bay", to:"Cider Town",   dist:1700, storm:0.10, birds:0.45, islands:0.30, wind:0.1, cargo:3 },
+  { name:"Riverbend Run",   from:"Cider Town",  to:"Mint Falls",   dist:1850, storm:0.15, birds:0.55, islands:0.35, wind:0.1, cargo:4 },
+  { name:"Balloon Meadow",  from:"Mint Falls",  to:"Kite Village", dist:2000, storm:0.20, birds:0.65, islands:0.45, wind:0.2, cargo:4 },
+  { name:"Coral Cliffs",    from:"Kite Village",to:"Shell Harbor", dist:2150, storm:0.30, birds:0.70, islands:0.55, wind:0.2, cargo:5 },
+  { name:"Honey Hills",     from:"Shell Harbor",to:"Beehive Post", dist:2300, storm:0.35, birds:0.80, islands:0.60, wind:0.3, cargo:5 },
+  { name:"Pinewood Pass",   from:"Beehive Post",to:"Fern Hollow",  dist:2450, storm:0.45, birds:0.85, islands:0.70, wind:0.3, cargo:6 },
+  { name:"Lantern Coast",   from:"Fern Hollow", to:"Glowport",     dist:2600, storm:0.50, birds:0.95, islands:0.75, wind:0.4, cargo:6 },
+  { name:"Stormbreak",      from:"Glowport",    to:"Thunderdock",  dist:2750, storm:0.75, birds:0.90, islands:0.80, wind:0.6, cargo:6 },
+  { name:"Rainbow Ridge",   from:"Thunderdock", to:"Prism Peak",   dist:2900, storm:0.60, birds:1.05, islands:0.90, wind:0.5, cargo:7 },
+  { name:"Albatross Strait",from:"Prism Peak",  to:"Farlight Isle",dist:3100, storm:0.85, birds:1.10, islands:0.95, wind:0.7, cargo:7 },
+  { name:"The Golden Route",from:"Farlight Isle",to:"Peachfield",  dist:3300, storm:0.95, birds:1.20, islands:1.00, wind:0.8, cargo:8 },
+];
+const MODES = [
+  { id:"route", name:"Route",      blurb:"Fly the mail route. Reach the finish arch with hearts and fuel to spare." },
+  { id:"time",  name:"Time Trial", blurb:"Beat the par clock. Every golden ring shaves 1 second off your time." },
+  { id:"cargo", name:"Cargo Run",  blurb:"Collect every parachute crate on the way — finish short and the delivery fails." },
+];
+
+/* ---------------- save ---------------- */
+let save = { unlocked: 1, stars: {}, best: {}, plane: 0, muted: false };
+try { const s = JSON.parse(localStorage.getItem("peachSkyPost") || "null"); if (s) save = Object.assign(save, s); } catch (e) {}
+function persist() { try { localStorage.setItem("peachSkyPost", JSON.stringify(save)); } catch (e) {} }
+function totalStars() { return Object.values(save.stars).reduce((a, b) => a + b, 0); }
+
+/* ---------------- sound (tiny WebAudio) ---------------- */
+let AC = null;
+function beep(freq, dur, type, vol, slide) {
+  if (save.muted) return;
+  try {
+    if (!AC) AC = new (window.AudioContext || window.webkitAudioContext)();
+    const o = AC.createOscillator(), g = AC.createGain();
+    o.type = type || "sine"; o.frequency.value = freq;
+    if (slide) o.frequency.exponentialRampToValueAtTime(slide, AC.currentTime + dur);
+    g.gain.setValueAtTime(vol || 0.06, AC.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.0001, AC.currentTime + dur);
+    o.connect(g).connect(AC.destination); o.start(); o.stop(AC.currentTime + dur);
+  } catch (e) {}
+}
+const sfx = {
+  ring:  () => beep(1180, 0.16, "sine", 0.07, 1760),
+  crate: () => { beep(520, 0.12, "triangle", 0.08); setTimeout(() => beep(780, 0.14, "triangle", 0.08), 70); },
+  fuel:  () => beep(660, 0.18, "triangle", 0.07, 990),
+  hit:   () => beep(160, 0.25, "sawtooth", 0.09, 70),
+  click: () => beep(840, 0.06, "sine", 0.05),
+  win:   () => [660, 830, 990, 1320].forEach((f, i) => setTimeout(() => beep(f, 0.22, "triangle", 0.08), i * 110)),
+  lose:  () => [440, 360, 280].forEach((f, i) => setTimeout(() => beep(f, 0.25, "triangle", 0.08), i * 140)),
+};
+
+/* ---------------- game state ---------------- */
+const PX_PER_M = 4;                 // world pixels per route metre
+const PLANE_X = 250;                // plane screen x
+const G = {
+  screen: "title",                  // title routes hangar help play pause win over
+  routeIdx: 0, mode: "route", planeIdx: clamp(save.plane || 0, 0, 5),
+  seed: 1, t: 0, shake: 0, flash: 0,
+  // flight
+  x: 0, y: 330, vy: 0, throttle: 1, speed: 0, dist: 0, goalPx: 0,
+  hearts: 3, maxHearts: 3, fuel: 100, maxFuel: 100,
+  rings: 0, ringsTotal: 0, cargo: 0, cargoGoal: 0, score: 0, combo: 0, comboT: 0,
+  time: 0, par: 0, invuln: 0, hurt: 0, result: null, failReason: "",
+  ents: [], particles: [], floats: [], cloudsBg: [],
+  keys: {}, pointer: null, buttons: [], hover: null,
+  autopilot: false,
+};
+const plane = () => PLANES[G.planeIdx];
+const route = () => ROUTES[G.routeIdx];
+const pal = () => PALETTES[G.routeIdx % PALETTES.length];
+
+function genRoute(seed) {
+  const r = route(), rng = mulberry(seed * 7919 + G.routeIdx * 104729 + 13);
+  const goalPx = r.dist * PX_PER_M;
+  const ents = [];
+  let x = 900;
+  while (x < goalPx - 700) {
+    const roll = rng();
+    const cy = 130 + rng() * 420;
+    if (roll < 0.34) {                       // golden ring arc (3-5 rings)
+      const n = 3 + Math.floor(rng() * 3), arc = (rng() - 0.5) * 160;
+      for (let i = 0; i < n; i++)
+        ents.push({ kind: "ring", x: x + i * 95, y: clamp(cy + Math.sin(i / (n - 1) * Math.PI) * arc, 90, 590), taken: false });
+      x += n * 95 + 260 + rng() * 240;
+    } else if (roll < 0.48) {                // parachute cargo crate
+      ents.push({ kind: "crate", x, y: cy, taken: false, phase: rng() * 6.28 });
+      x += 420 + rng() * 320;
+    } else if (roll < 0.58) {                // fuel can
+      ents.push({ kind: "fuel", x, y: cy, taken: false, phase: rng() * 6.28 });
+      x += 460 + rng() * 320;
+    } else if (roll < 0.58 + r.storm * 0.22) { // storm cloud
+      ents.push({ kind: "storm", x, y: 110 + rng() * 380, r: 62 + rng() * 30, phase: rng() * 6.28 });
+      x += 520 + rng() * 360;
+    } else if (roll < 0.72 + r.birds * 0.12) { // bird flock
+      const n = 2 + Math.floor(rng() * 3);
+      for (let i = 0; i < n; i++)
+        ents.push({ kind: "bird", x: x + i * 70, y: clamp(cy + (i % 2 ? 44 : -30), 80, 600), phase: rng() * 6.28, vx: 55 + rng() * 40 });
+      x += n * 70 + 380 + rng() * 300;
+    } else {                                  // floating island
+      ents.push({ kind: "island", x, y: 360 + rng() * 240, r: 78 + rng() * 46, phase: rng() * 6.28 });
+      x += 560 + rng() * 380;
+    }
+  }
+  // guarantee enough cargo + fuel for every mode
+  const crates = ents.filter(e => e.kind === "crate").length;
+  const need = Math.max(r.cargo + 3, G.mode === "cargo" ? r.cargo + 4 : 0);
+  for (let i = crates; i < need; i++)
+    ents.push({ kind: "crate", x: 1100 + (goalPx - 2000) * (i + 0.5) / need, y: 170 + rng() * 360, taken: false, phase: rng() * 6.28 });
+  const fuels = ents.filter(e => e.kind === "fuel").length;
+  const fuelNeed = Math.ceil(r.dist / 650);
+  for (let i = fuels; i < fuelNeed; i++)
+    ents.push({ kind: "fuel", x: 1300 + (goalPx - 2400) * (i + 0.5) / fuelNeed, y: 150 + rng() * 380, taken: false, phase: rng() * 6.28 });
+  ents.sort((a, b) => a.x - b.x);
+  return { ents, goalPx };
+}
+
+function startFlight(routeIdx, mode, planeIdx, seed) {
+  if (routeIdx !== undefined) G.routeIdx = clamp(routeIdx, 0, 11);
+  if (mode) G.mode = mode;
+  if (planeIdx !== undefined) G.planeIdx = clamp(planeIdx, 0, 5);
+  if (seed !== undefined) G.seed = seed;
+  const p = plane(), r = route();
+  const gen = genRoute(G.seed);
+  G.ents = gen.ents; G.goalPx = gen.goalPx;
+  G.x = 0; G.y = 330; G.vy = 0; G.throttle = 1; G.speed = p.speed;
+  G.hearts = G.maxHearts = p.hearts;
+  G.fuel = G.maxFuel = p.tank;
+  G.rings = 0; G.ringsTotal = G.ents.filter(e => e.kind === "ring").length;
+  G.cargo = 0; G.cargoGoal = r.cargo;
+  G.score = 0; G.combo = 0; G.comboT = 0; G.time = 0;
+  G.par = Math.round(G.goalPx / (p.speed * 1.24));
+  G.invuln = 0; G.hurt = 0; G.result = null; G.failReason = "";
+  G.particles = []; G.floats = []; G.shake = 0;
+  G.screen = "play";
+}
+
+/* ---------------- flight simulation (step is pure-ish: input in, state out) ---------------- */
+function addFloat(x, y, text, color) { G.floats.push({ x, y: Math.max(124, y - (G.floats.length % 3) * 30), text, color: color || "#8a4b16", t: 0 }); }
+function burst(x, y, color, n) {
+  for (let i = 0; i < (n || 14); i++) {
+    const a = Math.random() * 6.283, sp = 40 + Math.random() * 170;
+    G.particles.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 40, t: 0, life: 0.5 + Math.random() * 0.5, color, r: 2 + Math.random() * 3.5 });
+  }
+}
+function damage(kind) {
+  if (G.invuln > 0 || G.screen !== "play") return;
+  G.hearts -= 1; G.invuln = 1.3; G.hurt = 0.35; G.shake = 13; G.combo = 0;
+  G.vy = kind === "island" ? -330 : 190;
+  burst(PLANE_X, G.y, "#e2607a", 18); sfx.hit();
+  addFloat(PLANE_X + 30, G.y - 46, kind === "storm" ? "STORM HIT! -1 ♥" : kind === "bird" ? "BIRD STRIKE! -1 ♥" : kind === "ground" ? "GROUND SCRAPE! -1 ♥" : "CRASH! -1 ♥", "#c23b54");
+  if (G.hearts <= 0) endFlight(false, "Your plane came down in a shower of feathers and postcards.");
+}
+function endFlight(won, reason) {
+  if (G.screen !== "play") return;
+  const r = route();
+  if (won && G.mode === "cargo" && G.cargo < G.cargoGoal) {
+    won = false;
+    reason = "You landed with " + G.cargo + " of " + G.cargoGoal + " crates. The village is still waiting for its parcels!";
+  }
+  let stars = 0;
+  if (won) {
+    G.score += G.hearts * 500 + Math.round(G.fuel) * 10 + (G.mode === "time" ? Math.max(0, G.par - G.time) * 40 : 0);
+    stars = 1;
+    if (G.ringsTotal && G.rings / G.ringsTotal >= 0.55) stars++;
+    if (G.mode === "cargo" ? G.cargo >= G.cargoGoal + 2 : G.mode === "time" ? G.time <= G.par : G.hearts === G.maxHearts) stars++;
+    save.stars[G.routeIdx] = Math.max(save.stars[G.routeIdx] || 0, stars);
+    save.unlocked = Math.max(save.unlocked, Math.min(12, G.routeIdx + 2));
+    const key = G.routeIdx + ":" + G.mode;
+    if (!save.best[key] || G.score > save.best[key]) save.best[key] = G.score;
+    save.plane = G.planeIdx; persist(); sfx.win();
+    burst(PLANE_X + 120, G.y - 60, "#ffd94d", 42); burst(PLANE_X + 220, G.y - 130, "#7fd6b2", 30);
+  } else { G.failReason = reason || ""; sfx.lose(); }
+  G.result = { won, stars, route: r.name, mode: G.mode, score: G.score, rings: G.rings, ringsTotal: G.ringsTotal,
+               cargo: G.cargo, cargoGoal: G.cargoGoal, time: G.time, par: G.par, hearts: G.hearts, fuel: Math.max(0, Math.round(G.fuel)) };
+  G.screen = won ? "win" : "over";
+}
+
+/* input: {climb:-1..1 (positive = climb), throttle:-1..1, boost:bool, targetY:number|null} */
+function stepFlight(dt, input) {
+  if (G.screen !== "play") return;
+  const p = plane(), r = route();
+  G.time += dt;
+  if (G.invuln > 0) G.invuln -= dt;
+  if (G.hurt > 0) G.hurt -= dt;
+  if (G.comboT > 0) { G.comboT -= dt; if (G.comboT <= 0) G.combo = 0; }
+  if (G.shake > 0) G.shake = Math.max(0, G.shake - dt * 42);
+
+  G.throttle = clamp(G.throttle + (input.throttle || 0) * dt * 0.9, 0.68, 1.45);
+  const boost = input.boost && G.fuel > 0;
+  const targetSpeed = p.speed * G.throttle * (boost ? 1.38 : 1) * (G.mode === "cargo" ? 0.97 : 1);
+  G.speed = lerp(G.speed, targetSpeed, 1 - Math.exp(-dt * 2.2));
+  G.x += G.speed * dt;
+  G.dist = G.x / PX_PER_M;
+
+  // vertical: lift vs gravity, pointer steering overrides toward targetY
+  const agility = p.agility * (G.mode === "cargo" ? 0.86 : 1) * (p.name === "Storm Kite" ? 1 : 1);
+  let ay = 300;                                        // gentle gravity
+  ay -= (input.climb || 0) * 980 * agility;
+  if (input.targetY !== null && input.targetY !== undefined) {
+    const want = clamp((input.targetY - G.y) * 4.2, -430 * agility, 430 * agility);
+    G.vy = lerp(G.vy, want, 1 - Math.exp(-dt * 5.5));
+  } else {
+    G.vy += ay * dt;
+    G.vy *= Math.exp(-dt * 1.15);                      // air drag
+  }
+  // storm-route wind gusts
+  if (r.wind > 0) G.vy += Math.sin(G.time * 0.9 + G.x * 0.0016) * r.wind * 130 * dt * (p.name === "Storm Kite" ? 0.45 : 1);
+  G.vy = clamp(G.vy, -460, 520);
+  G.y += G.vy * dt;
+  if (G.y < 58) { G.y = 58; G.vy = Math.max(G.vy, 0); }
+  if (G.y > 648) { G.y = 648; G.vy = Math.min(G.vy, 0); }
+
+  // fuel: tank size is real endurance — a bigger tank genuinely flies longer
+  G.fuel -= dt * (1.9 * G.throttle + (boost ? 3.0 : 0));
+  // ground scrape: hugging the rooftops tears the plane up (no idle cruising)
+  if (G.y > 628) { damage("ground"); G.y = 600; G.vy = -260; if (G.screen !== "play") return; }
+  if (G.fuel <= 0) { G.fuel = 0; endFlight(false, "Out of fuel! The Peach Sky Post glides to a very quiet landing."); return; }
+
+  // entities
+  const px = G.x;                                      // plane world x (screen PLANE_X)
+  for (const e of G.ents) {
+    const dx = e.x - px;
+    if (dx < -160 || dx > 1500) continue;
+    if (e.kind === "bird") e.x -= e.vx * dt;           // birds fly toward you
+    if (e.taken) continue;
+    const ey = e.kind === "crate" || e.kind === "fuel" ? e.y + Math.sin(G.time * 1.7 + e.phase) * 9
+             : e.kind === "bird" ? e.y + Math.sin(G.time * 6 + e.phase) * 12 : e.y;
+    const dy = ey - G.y;
+    if (e.kind === "ring" && Math.abs(dx) < 34 && Math.abs(dy) < 52) {
+      e.taken = true; G.rings++; G.combo = Math.min(8, G.combo + 1); G.comboT = 2.6;
+      const pts = 100 + (G.combo - 1) * 25; G.score += pts;
+      if (G.mode === "time") G.time = Math.max(0, G.time - 1);
+      addFloat(PLANE_X + 26, G.y - 52, "+" + pts + (G.combo > 1 ? "  COMBO ×" + G.combo : ""), "#b97a08");
+      burst(PLANE_X + 18, G.y, "#ffd94d", 12); sfx.ring();
+    } else if (e.kind === "crate" && Math.abs(dx) < 44 && Math.abs(dy) < 52) {
+      e.taken = true; G.cargo++; G.score += 250; G.fuel = Math.min(G.maxFuel, G.fuel + 5);
+      addFloat(PLANE_X + 26, G.y - 52, "CARGO " + G.cargo + "/" + G.cargoGoal + "  +250", "#8a5a12");
+      burst(PLANE_X + 18, G.y, "#f2c14e", 14); sfx.crate();
+    } else if (e.kind === "fuel" && Math.abs(dx) < 44 && Math.abs(dy) < 52) {
+      e.taken = true; G.score += 50; G.fuel = Math.min(G.maxFuel, G.fuel + 34);
+      addFloat(PLANE_X + 26, G.y - 52, "FUEL +34", "#2f7f5f");
+      burst(PLANE_X + 18, G.y, "#7fd6b2", 14); sfx.fuel();
+    } else if (e.kind === "storm" && dx * dx + dy * dy < (e.r * 0.82) * (e.r * 0.82)) {
+      damage("storm"); G.speed *= 0.72;
+    } else if (e.kind === "bird" && Math.abs(dx) < 36 && Math.abs(dy) < 34) {
+      e.taken = true; damage("bird");
+    } else if (e.kind === "island" && dx * dx + dy * dy < (e.r * 0.62) * (e.r * 0.62)) {
+      damage("island");
+    }
+    if (G.screen !== "play") return;
+  }
+  G.score += Math.round(G.speed * dt * 0.06);
+  if (G.x >= G.goalPx) { endFlight(true); return; }
+
+  for (const pt of G.particles) { pt.t += dt; pt.x += pt.vx * dt; pt.y += pt.vy * dt; pt.vy += 260 * dt; }
+  G.particles = G.particles.filter(pt => pt.t < pt.life);
+  for (const f of G.floats) { f.t += dt; f.y -= 42 * dt; }
+  G.floats = G.floats.filter(f => f.t < 1.25);
+}
+
+/* greedy autopilot: chase nearest pickup, dodge hazards — used by playtests + demo */
+function autopilotInput() {
+  let targetY = 340, bestScore = -1e9;
+  for (const e of G.ents) {
+    const dx = e.x - G.x;
+    if (dx < 30 || dx > 950 || e.taken) continue;
+    if (e.kind === "ring" || e.kind === "crate" || e.kind === "fuel") {
+      let want = e.kind === "fuel" ? (G.fuel < 55 ? 3.2 : 0.7) : e.kind === "crate" ? (G.mode === "cargo" ? 2.6 : 1.5) : 1.6;
+      const s = want * 1000 - dx - Math.abs(e.y - G.y) * 0.7;
+      if (s > bestScore) { bestScore = s; targetY = e.y; }
+    }
+  }
+  for (const e of G.ents) {
+    const dx = e.x - G.x;
+    if (dx < 40 || dx > 430) continue;
+    const ey = e.kind === "bird" ? e.y : e.y;
+    const rad = e.kind === "storm" ? e.r * 0.95 : e.kind === "island" ? e.r * 0.85 : e.kind === "bird" ? 58 : 0;
+    if (rad && Math.abs(ey - targetY) < rad + 46 && Math.abs(ey - G.y) < rad + 90)
+      targetY = ey + (G.y <= ey ? -(rad + 95) : rad + 95);
+  }
+  return { climb: 0, throttle: G.fuel > 35 ? 0.25 : -0.2, boost: false, targetY: clamp(targetY, 85, 598) };
+}
+function playerInput() {
+  if (G.autopilot) return autopilotInput();
+  const k = G.keys;
+  return {
+    climb: (k.ArrowUp || k.KeyW ? 1 : 0) - (k.ArrowDown || k.KeyS ? 1 : 0),
+    throttle: (k.ArrowRight || k.KeyD ? 1 : 0) - (k.ArrowLeft || k.KeyA ? 1 : 0),
+    boost: !!(k.ShiftLeft || k.ShiftRight || k.Space),
+    targetY: G.pointer ? G.pointer.y : null,
+  };
+}
+
+/* ---------------- drawing helpers ---------------- */
+function rr(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+function text(str, x, y, size, color, align, weight) {
+  ctx.font = (weight || 800) + " " + size + "px 'Trebuchet MS','Segoe UI',sans-serif";
+  ctx.textAlign = align || "left"; ctx.textBaseline = "middle"; ctx.fillStyle = color;
+  ctx.fillText(str, x, y);
+}
+function outlined(str, x, y, size, fill, line, align) {
+  ctx.font = "900 " + size + "px 'Trebuchet MS','Segoe UI',sans-serif";
+  ctx.textAlign = align || "center"; ctx.textBaseline = "middle";
+  ctx.lineWidth = Math.max(4, size / 9); ctx.strokeStyle = line; ctx.lineJoin = "round";
+  ctx.strokeText(str, x, y); ctx.fillStyle = fill; ctx.fillText(str, x, y);
+}
+function chip(x, y, label, fill, fg) {
+  ctx.font = "800 21px 'Trebuchet MS',sans-serif";
+  const w = ctx.measureText(label).width + 34;
+  rr(x, y, w, 40, 20); ctx.fillStyle = fill; ctx.fill();
+  ctx.lineWidth = 3; ctx.strokeStyle = "rgba(122,66,20,.55)"; ctx.stroke();
+  text(label, x + w / 2, y + 21, 21, fg || "#6b3a10", "center");
+  return w;
+}
+function button(x, y, w, h, label, action, opts) {
+  opts = opts || {};
+  const hot = G.hover && G.hover.x >= x && G.hover.x <= x + w && G.hover.y >= y && G.hover.y <= y + h;
+  rr(x, y + (hot ? -2 : 0), w, h, 16);
+  ctx.fillStyle = opts.disabled ? "#e8dcc8" : hot ? (opts.hot || "#ffb37e") : (opts.fill || "#ff8a5c"); ctx.fill();
+  ctx.lineWidth = 3.5; ctx.strokeStyle = opts.disabled ? "#c9b896" : "#8a4b16"; ctx.stroke();
+  text(label, x + w / 2, y + h / 2 + (hot ? -2 : 0) + 1, opts.size || 25, opts.disabled ? "#a08b68" : (opts.fg || "#fff8ec"), "center", 900);
+  if (!opts.disabled) G.buttons.push({ x, y, w, h, action });
+}
+function heart(x, y, s, filled) {
+  ctx.beginPath();
+  ctx.moveTo(x, y + s * 0.85);
+  ctx.bezierCurveTo(x - s * 1.15, y + s * 0.1, x - s * 0.62, y - s * 0.85, x, y - s * 0.25);
+  ctx.bezierCurveTo(x + s * 0.62, y - s * 0.85, x + s * 1.15, y + s * 0.1, x, y + s * 0.85);
+  ctx.fillStyle = filled ? "#e84e6f" : "rgba(255,248,236,.75)"; ctx.fill();
+  ctx.lineWidth = 2.5; ctx.strokeStyle = "#8a2b3f"; ctx.stroke();
+}
+function star(x, y, s, filled) {
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const a = -Math.PI / 2 + i * Math.PI / 5, rad = i % 2 ? s * 0.45 : s;
+    const px = x + Math.cos(a) * rad, py = y + Math.sin(a) * rad;
+    i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fillStyle = filled ? "#ffd94d" : "rgba(255,248,236,.8)"; ctx.fill();
+  ctx.lineWidth = 2.5; ctx.strokeStyle = "#b97a08"; ctx.stroke();
+}
+
+/* the mail plane — drawn big and readable, scarf + spinning prop + cargo crate */
+function drawPlane(x, y, scale, p, tilt, t, ghost) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(tilt || 0); ctx.scale(scale, scale);
+  if (ghost) ctx.globalAlpha = 0.35;
+  // tail fin + rear wing
+  ctx.fillStyle = p.wing;
+  ctx.beginPath(); ctx.moveTo(-58, -4); ctx.lineTo(-84, -34); ctx.lineTo(-64, -36); ctx.lineTo(-42, -10); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(-62, 6); ctx.lineTo(-88, 18); ctx.lineTo(-58, 16); ctx.closePath(); ctx.fill();
+  // fuselage
+  const grad = ctx.createLinearGradient(0, -26, 0, 26);
+  grad.addColorStop(0, p.trim); grad.addColorStop(0.45, p.body); grad.addColorStop(1, p.body);
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.moveTo(-70, 2);
+  ctx.quadraticCurveTo(-70, -20, -28, -23);
+  ctx.quadraticCurveTo(28, -26, 58, -12);
+  ctx.quadraticCurveTo(78, -4, 78, 4);
+  ctx.quadraticCurveTo(78, 16, 44, 21);
+  ctx.quadraticCurveTo(-30, 26, -62, 14);
+  ctx.quadraticCurveTo(-70, 10, -70, 2);
+  ctx.closePath(); ctx.fill();
+  ctx.lineWidth = 3; ctx.strokeStyle = "rgba(107,58,16,.65)"; ctx.stroke();
+  // stripe + post roundel
+  ctx.fillStyle = p.wing; ctx.fillRect(-52, 8, 104, 7);
+  ctx.beginPath(); ctx.arc(-34, -4, 11, 0, 6.283); ctx.fillStyle = "#fff8ec"; ctx.fill();
+  ctx.lineWidth = 2.5; ctx.strokeStyle = p.wing; ctx.stroke();
+  text("✉", -34, -3, 15, p.wing, "center", 900);
+  // far wing hint (behind fuselage, up-back)
+  ctx.fillStyle = p.wing;
+  ctx.beginPath(); ctx.moveTo(-2, -16); ctx.lineTo(18, -40); ctx.lineTo(30, -36); ctx.lineTo(16, -13); ctx.closePath();
+  ctx.globalAlpha *= 0.5; ctx.fill(); ctx.globalAlpha = ghost ? 0.35 : 1;
+  // cockpit + pilot, head clearly above the fuselage line
+  ctx.beginPath(); ctx.ellipse(18, -21, 22, 15, -0.1, Math.PI, 0); ctx.closePath();
+  ctx.fillStyle = "#bfe8f5"; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = "rgba(47,95,110,.85)"; ctx.stroke();
+  ctx.beginPath(); ctx.arc(14, -27, 9, 0, 6.283); ctx.fillStyle = "#f6c48b"; ctx.fill();
+  ctx.beginPath(); ctx.arc(14, -31, 9, Math.PI * 0.95, Math.PI * 2.05); ctx.fillStyle = "#8a4b16"; ctx.fill();
+  ctx.fillStyle = "#5a3410"; ctx.beginPath(); ctx.arc(18, -27, 1.8, 0, 6.283); ctx.fill();
+  // scarf streaming
+  ctx.strokeStyle = "#e2607a"; ctx.lineWidth = 6; ctx.lineCap = "round";
+  ctx.beginPath(); ctx.moveTo(6, -24);
+  ctx.quadraticCurveTo(-20, -32 + Math.sin(t * 9) * 5, -48, -20 + Math.sin(t * 9 + 1.4) * 8); ctx.stroke();
+  // main wing (near): big, swept down-forward, in front of the belly
+  ctx.fillStyle = p.wing;
+  ctx.beginPath(); ctx.moveTo(-16, 8); ctx.lineTo(10, 50); ctx.lineTo(32, 46); ctx.lineTo(20, 6); ctx.closePath(); ctx.fill();
+  ctx.lineWidth = 2.5; ctx.strokeStyle = "rgba(30,70,80,.55)"; ctx.stroke();
+  ctx.fillStyle = "rgba(255,248,236,.85)";
+  ctx.beginPath(); ctx.moveTo(4, 38); ctx.lineTo(13, 49); ctx.lineTo(24, 46); ctx.lineTo(15, 35); ctx.closePath(); ctx.fill();
+  // cargo crate slung underneath
+  ctx.fillStyle = "#d99a4e"; rr(-16, 24, 30, 24, 4); ctx.fill();
+  ctx.lineWidth = 2.5; ctx.strokeStyle = "#8a5a12"; ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(-16, 36); ctx.lineTo(14, 36); ctx.moveTo(-1, 24); ctx.lineTo(-1, 48); ctx.stroke();
+  // nose + spinning propeller
+  ctx.beginPath(); ctx.arc(78, 3, 8, 0, 6.283); ctx.fillStyle = "#8a4b16"; ctx.fill();
+  const pa = t * 46;
+  ctx.strokeStyle = "rgba(90,52,18,.85)"; ctx.lineWidth = 6; ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(86, 3 + Math.sin(pa) * 34); ctx.lineTo(86, 3 - Math.sin(pa) * 34); ctx.stroke();
+  ctx.strokeStyle = "rgba(255,248,236,.35)"; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.ellipse(86, 3, 5, 36, 0, 0, 6.283); ctx.stroke();
+  ctx.restore();
+}
+
+/* ---------------- scenery ---------------- */
+function drawSky(scroll) {
+  const P = pal();
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, P.top); g.addColorStop(0.55, P.mid); g.addColorStop(1, P.bot);
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  // sun with rays
+  const sx = 1130, sy = 108;
+  ctx.save(); ctx.translate(sx, sy); ctx.rotate(G.t * 0.05);
+  ctx.fillStyle = "rgba(255,217,77,.35)";
+  for (let i = 0; i < 12; i++) { ctx.rotate(Math.PI / 6); ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(105, -13); ctx.lineTo(105, 13); ctx.closePath(); ctx.fill(); }
+  ctx.restore();
+  ctx.beginPath(); ctx.arc(sx, sy, 52, 0, 6.283); ctx.fillStyle = P.sun; ctx.fill();
+  ctx.lineWidth = 4; ctx.strokeStyle = "#e8a13a"; ctx.stroke();
+  ctx.beginPath(); ctx.arc(sx - 16, sy - 6, 5, 0, 6.283); ctx.arc(sx + 16, sy - 6, 5, 0, 6.283); ctx.fillStyle = "#8a5a12"; ctx.fill();
+  ctx.beginPath(); ctx.arc(sx, sy + 8, 17, 0.15 * Math.PI, 0.85 * Math.PI); ctx.lineWidth = 4; ctx.strokeStyle = "#8a5a12"; ctx.stroke();
+  // far clouds (parallax)
+  ctx.fillStyle = "rgba(255,255,255,.85)";
+  for (let i = 0; i < 9; i++) {
+    const cx = ((i * 317 - scroll * 0.12) % 1500 + 1500) % 1500 - 110;
+    const cy = 70 + (i * 83) % 300, s = 0.7 + (i % 3) * 0.28;
+    cloudPuff(cx, cy, s, "rgba(255,255,255,.85)");
+  }
+  // hills (parallax) + ground strip with houses/trees
+  hillLayer(scroll * 0.3, 600, 64, P.hill1, 0.011);
+  hillLayer(scroll * 0.55, 648, 48, P.hill2, 0.017);
+  ctx.fillStyle = P.ground; ctx.fillRect(0, 682, W, 38);
+  ctx.fillStyle = "rgba(255,248,236,.5)"; ctx.fillRect(0, 682, W, 5);
+  for (let i = 0; i < 14; i++) {
+    const gx = ((i * 211 - scroll) % 1500 + 1500) % 1500 - 110;
+    if (i % 3 === 0) { // cottage
+      ctx.fillStyle = "#fff3df"; ctx.fillRect(gx, 646, 44, 36);
+      ctx.fillStyle = "#e2607a"; ctx.beginPath(); ctx.moveTo(gx - 5, 648); ctx.lineTo(gx + 22, 622); ctx.lineTo(gx + 49, 648); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = "#8a4b16"; ctx.fillRect(gx + 17, 660, 11, 22);
+      ctx.fillStyle = "#bfe8f5"; ctx.fillRect(gx + 5, 654, 9, 9); ctx.fillRect(gx + 31, 654, 9, 9);
+    } else { // tree
+      ctx.fillStyle = "#8a5a2b"; ctx.fillRect(gx + 8, 656, 7, 26);
+      ctx.beginPath(); ctx.arc(gx + 11, 640, 21, 0, 6.283); ctx.arc(gx - 4, 652, 14, 0, 6.283); ctx.arc(gx + 26, 652, 14, 0, 6.283);
+      ctx.fillStyle = i % 3 === 1 ? "#4e9e62" : "#67b96f"; ctx.fill();
+      ctx.fillStyle = "#e84e6f";
+      ctx.beginPath(); ctx.arc(gx + 4, 634, 3.4, 0, 6.283); ctx.arc(gx + 19, 646, 3.4, 0, 6.283); ctx.arc(gx + 10, 654, 3.4, 0, 6.283); ctx.fill();
+    }
+  }
+}
+function cloudPuff(x, y, s, fill) {
+  ctx.fillStyle = fill;
+  ctx.beginPath();
+  ctx.arc(x, y, 30 * s, 0, 6.283); ctx.arc(x + 34 * s, y + 4 * s, 24 * s, 0, 6.283);
+  ctx.arc(x - 34 * s, y + 6 * s, 22 * s, 0, 6.283); ctx.arc(x + 8 * s, y - 14 * s, 24 * s, 0, 6.283);
+  ctx.fill();
+}
+function hillLayer(off, base, amp, color, freq) {
+  ctx.fillStyle = color; ctx.beginPath(); ctx.moveTo(0, H);
+  for (let x = 0; x <= W; x += 24) ctx.lineTo(x, base - Math.abs(Math.sin((x + off) * freq)) * amp - Math.sin((x + off) * freq * 2.7) * 12);
+  ctx.lineTo(W, H); ctx.closePath(); ctx.fill();
+}
+
+/* ---------------- entities ---------------- */
+function drawRing(x, y, t) {
+  const pulse = 1 + Math.sin(t * 4 + x * 0.01) * 0.05;
+  ctx.save(); ctx.translate(x, y); ctx.scale(pulse, pulse);
+  ctx.beginPath(); ctx.arc(0, 0, 40, 0, 6.283);
+  ctx.lineWidth = 13; ctx.strokeStyle = "#f2b63c"; ctx.stroke();
+  ctx.lineWidth = 5; ctx.strokeStyle = "#ffe9a8";
+  ctx.beginPath(); ctx.arc(0, 0, 40, -2.4, -0.7); ctx.stroke();
+  ctx.lineWidth = 2.5; ctx.strokeStyle = "#b97a08";
+  ctx.beginPath(); ctx.arc(0, 0, 47, 0, 6.283); ctx.stroke();
+  ctx.beginPath(); ctx.arc(0, 0, 33, 0, 6.283); ctx.stroke();
+  star(0, -52, 10, true);
+  ctx.restore();
+}
+function drawCrate(x, y, t, phase) {
+  const sway = Math.sin(t * 1.7 + phase) * 0.14;
+  ctx.save(); ctx.translate(x, y); ctx.rotate(sway);
+  // parachute
+  ctx.beginPath(); ctx.arc(0, -34, 34, Math.PI, 0); ctx.closePath();
+  ctx.fillStyle = "#e2607a"; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = "#a83a52"; ctx.stroke();
+  ctx.beginPath(); ctx.arc(0, -34, 34, Math.PI * 1.28, Math.PI * 1.72); ctx.lineTo(0, -34); ctx.closePath();
+  ctx.fillStyle = "#fff3df"; ctx.fill();
+  ctx.strokeStyle = "rgba(107,58,16,.8)"; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(-32, -36); ctx.lineTo(-14, 2); ctx.moveTo(32, -36); ctx.lineTo(14, 2); ctx.moveTo(0, -66); ctx.lineTo(0, 2); ctx.stroke();
+  // crate
+  ctx.fillStyle = "#d99a4e"; rr(-21, 2, 42, 36, 5); ctx.fill();
+  ctx.lineWidth = 3; ctx.strokeStyle = "#8a5a12"; ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(-21, 20); ctx.lineTo(21, 20); ctx.moveTo(0, 2); ctx.lineTo(0, 38); ctx.stroke();
+  text("✉", 0, 20, 19, "#fff8ec", "center", 900);
+  ctx.restore();
+}
+function drawFuel(x, y, t, phase) {
+  ctx.save(); ctx.translate(x, y + Math.sin(t * 1.7 + phase) * 3);
+  ctx.beginPath(); ctx.arc(0, 0, 34, 0, 6.283); ctx.fillStyle = "rgba(127,214,178,.35)"; ctx.fill();
+  ctx.fillStyle = "#e84e6f"; rr(-17, -22, 34, 46, 7); ctx.fill();
+  ctx.lineWidth = 3; ctx.strokeStyle = "#8a2b3f"; ctx.stroke();
+  ctx.fillStyle = "#c23b54"; rr(2, -31, 15, 11, 3); ctx.fill(); ctx.stroke();
+  ctx.strokeStyle = "#fff8ec"; ctx.lineWidth = 4; ctx.lineCap = "round";
+  ctx.beginPath(); ctx.moveTo(-8, -12); ctx.lineTo(8, 12); ctx.moveTo(8, -12); ctx.lineTo(-8, 12); ctx.stroke();
+  text("FUEL", 0, 40, 15, "#2f7f5f", "center", 900);
+  ctx.restore();
+}
+function drawStorm(x, y, r, t, phase) {
+  ctx.save(); ctx.translate(x, y);
+  cloudPuff(0, 0, r / 30, "#8d93b8");
+  cloudPuff(-r * 0.4, r * 0.22, r / 38, "#767ea6");
+  cloudPuff(r * 0.42, r * 0.2, r / 40, "#9aa1c4");
+  // angry eyes + lightning
+  ctx.fillStyle = "#3d4266";
+  ctx.beginPath(); ctx.arc(-r * 0.28, -r * 0.08, 5.5, 0, 6.283); ctx.arc(r * 0.28, -r * 0.08, 5.5, 0, 6.283); ctx.fill();
+  ctx.strokeStyle = "#3d4266"; ctx.lineWidth = 4.5; ctx.lineCap = "round";
+  ctx.beginPath(); ctx.moveTo(-r * 0.44, -r * 0.34); ctx.lineTo(-r * 0.14, -r * 0.18);
+  ctx.moveTo(r * 0.44, -r * 0.34); ctx.lineTo(r * 0.14, -r * 0.18); ctx.stroke();
+  ctx.beginPath(); ctx.arc(0, r * 0.34, r * 0.2, Math.PI * 1.12, Math.PI * 1.88); ctx.stroke();
+  if (Math.sin(t * 7 + phase) > 0.25) {
+    ctx.fillStyle = "#ffd94d"; ctx.strokeStyle = "#b97a08"; ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(6, r * 0.42); ctx.lineTo(-12, r * 0.95); ctx.lineTo(0, r * 0.95); ctx.lineTo(-8, r * 1.35);
+    ctx.lineTo(16, r * 0.78); ctx.lineTo(3, r * 0.78); ctx.lineTo(16, r * 0.42); ctx.closePath();
+    ctx.fill(); ctx.stroke();
+  }
+  // rain
+  ctx.strokeStyle = "rgba(91,140,199,.75)"; ctx.lineWidth = 3;
+  ctx.beginPath();
+  for (let i = 0; i < 7; i++) {
+    const rx = -r * 0.7 + i * r * 0.23, ry = r * 0.55 + ((t * 260 + i * 37) % 44);
+    ctx.moveTo(rx, ry); ctx.lineTo(rx - 6, ry + 15);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+function drawBird(x, y, t, phase) {
+  const flap = Math.sin(t * 11 + phase) * 15;
+  ctx.save(); ctx.translate(x, y);
+  ctx.fillStyle = "#5b8cc7";
+  ctx.beginPath(); ctx.ellipse(0, 0, 19, 11, 0, 0, 6.283); ctx.fill();
+  ctx.beginPath(); ctx.arc(-17, -5, 8.5, 0, 6.283); ctx.fill();               // head (flies left, toward you)
+  ctx.fillStyle = "#ffb347";
+  ctx.beginPath(); ctx.moveTo(-25, -5); ctx.lineTo(-36, -2); ctx.lineTo(-25, 1); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(-19, -7, 3.4, 0, 6.283); ctx.fill();
+  ctx.fillStyle = "#223"; ctx.beginPath(); ctx.arc(-20, -7, 1.8, 0, 6.283); ctx.fill();
+  ctx.fillStyle = "#7fb2e0";                                                  // wing
+  ctx.beginPath(); ctx.moveTo(2, -4); ctx.quadraticCurveTo(12, -26 - flap, 28, -20 - flap);
+  ctx.quadraticCurveTo(16, -6, 6, 2); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = "#466fa3";                                                  // tail
+  ctx.beginPath(); ctx.moveTo(17, -2); ctx.lineTo(33, -10); ctx.lineTo(31, 3); ctx.lineTo(18, 5); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = "#fff3df"; ctx.beginPath(); ctx.ellipse(-3, 4, 11, 6, 0, 0, 6.283); ctx.fill();
+  ctx.restore();
+}
+function drawIsland(x, y, r, t, phase) {
+  const bob = Math.sin(t * 0.8 + phase) * 5;
+  ctx.save(); ctx.translate(x, y + bob);
+  // rock underside
+  ctx.fillStyle = "#c98d5f";
+  ctx.beginPath(); ctx.moveTo(-r, 0); ctx.quadraticCurveTo(-r * 0.55, r * 0.85, 0, r * 1.15);
+  ctx.quadraticCurveTo(r * 0.55, r * 0.85, r, 0); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = "#b5794c";
+  ctx.beginPath(); ctx.moveTo(-r * 0.5, r * 0.3); ctx.lineTo(0, r * 1.15); ctx.lineTo(r * 0.18, r * 0.25); ctx.closePath(); ctx.fill();
+  // grass top
+  ctx.fillStyle = "#67b96f";
+  ctx.beginPath(); ctx.ellipse(0, 0, r, r * 0.3, 0, 0, 6.283); ctx.fill();
+  ctx.fillStyle = "#7cc48f";
+  ctx.beginPath(); ctx.ellipse(-r * 0.2, -r * 0.06, r * 0.7, r * 0.2, 0, 0, 6.283); ctx.fill();
+  // tree + tiny post box
+  ctx.fillStyle = "#8a5a2b"; ctx.fillRect(r * 0.28, -r * 0.52, 8, r * 0.5);
+  ctx.beginPath(); ctx.arc(r * 0.32, -r * 0.66, r * 0.3, 0, 6.283); ctx.arc(r * 0.1, -r * 0.5, r * 0.2, 0, 6.283);
+  ctx.fillStyle = "#4e9e62"; ctx.fill();
+  ctx.fillStyle = "#e84e6f"; rr(-r * 0.52, -r * 0.34, 24, 28, 5); ctx.fill();
+  ctx.lineWidth = 2.5; ctx.strokeStyle = "#8a2b3f"; ctx.stroke();
+  text("✉", -r * 0.52 + 12, -r * 0.34 + 14, 15, "#fff8ec", "center", 900);
+  ctx.restore();
+}
+function drawFinishArch(x, t) {
+  // two striped posts + checkered banner + bunting, labelled FINISH
+  for (const side of [0, 1]) {
+    const px = x + side * 130;
+    for (let i = 0; i < 9; i++) { ctx.fillStyle = i % 2 ? "#fff8ec" : "#e84e6f"; ctx.fillRect(px - 13, 150 + i * 56, 26, 56); }
+    ctx.lineWidth = 3; ctx.strokeStyle = "#8a2b3f"; ctx.strokeRect(px - 13, 150, 26, 504);
+    ctx.beginPath(); ctx.arc(px, 138, 17, 0, 6.283); ctx.fillStyle = "#ffd94d"; ctx.fill(); ctx.strokeStyle = "#b97a08"; ctx.stroke();
+    star(px, 138, 10, true);
+  }
+  for (let i = 0; i < 8; i++) for (let j = 0; j < 2; j++) {
+    ctx.fillStyle = (i + j) % 2 ? "#3d3d3d" : "#fff8ec";
+    ctx.fillRect(x - 13 + i * 19.5, 158 + j * 19.5, 19.5, 19.5);
+  }
+  ctx.lineWidth = 3; ctx.strokeStyle = "#8a4b16"; ctx.strokeRect(x - 13, 158, 156, 39);
+  outlined("FINISH", x + 65, 232, 34, "#fff8ec", "#8a4b16");
+  const cols = ["#e2607a", "#ffd94d", "#7fd6b2", "#8fb8e8"];
+  for (let i = 0; i < 7; i++) {
+    const bx = x + 4 + i * 20, by = 252 + Math.sin(i / 6 * Math.PI) * 16 + Math.sin(t * 3 + i) * 2;
+    ctx.fillStyle = cols[i % 4];
+    ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx + 17, by); ctx.lineTo(bx + 8.5, by + 22); ctx.closePath(); ctx.fill();
+  }
+}
+
+/* ---------------- HUD ---------------- */
+function drawHUD() {
+  const r = route();
+  // top-left panel: hearts + fuel
+  rr(16, 14, 330, 92, 18); ctx.fillStyle = "rgba(255,248,236,.92)"; ctx.fill();
+  ctx.lineWidth = 3; ctx.strokeStyle = "rgba(138,75,22,.6)"; ctx.stroke();
+  for (let i = 0; i < G.maxHearts; i++) heart(48 + i * 40, 42, 15, i < G.hearts);
+  text(plane().name, 318, 42, 19, "#8a4b16", "right");
+  // fuel bar
+  rr(32, 68, 262, 22, 11); ctx.fillStyle = "#ead9bd"; ctx.fill();
+  const fw = 262 * clamp(G.fuel / G.maxFuel, 0, 1);
+  if (fw > 4) { rr(32, 68, fw, 22, 11); ctx.fillStyle = G.fuel < 22 ? "#e84e6f" : "#7fd6b2"; ctx.fill(); }
+  ctx.lineWidth = 2.5; ctx.strokeStyle = "#8a6a3a"; rr(32, 68, 262, 22, 11); ctx.stroke();
+  text("FUEL", 300, 80, 15, G.fuel < 22 ? "#c23b54" : "#2f7f5f", "left", 900);
+  // top-center: route progress
+  rr(430, 14, 420, 64, 18); ctx.fillStyle = "rgba(255,248,236,.92)"; ctx.fill();
+  ctx.lineWidth = 3; ctx.strokeStyle = "rgba(138,75,22,.6)"; ctx.stroke();
+  text(r.name + "  ·  " + r.from + " → " + r.to, 640, 34, 19, "#6b3a10", "center");
+  rr(452, 52, 376, 13, 7); ctx.fillStyle = "#ead9bd"; ctx.fill();
+  const prog = clamp(G.x / G.goalPx, 0, 1);
+  rr(452, 52, 376 * prog, 13, 7); ctx.fillStyle = "#ff8a5c"; ctx.fill();
+  text("✈", 452 + 376 * prog, 59, 20, "#c2541f", "center", 900);
+  text("🏁", 838, 59, 17, "#6b3a10", "center");
+  // top-right: score / rings / cargo / clock
+  rr(934, 14, 330, 92, 18); ctx.fillStyle = "rgba(255,248,236,.92)"; ctx.fill();
+  ctx.lineWidth = 3; ctx.strokeStyle = "rgba(138,75,22,.6)"; ctx.stroke();
+  text("SCORE " + G.score.toLocaleString("en-US"), 1250, 38, 25, "#6b3a10", "right", 900);
+  drawRingMini(960, 76); text(G.rings + "/" + G.ringsTotal, 982, 77, 20, "#8a5a12", "left");
+  text("📦 " + G.cargo + "/" + G.cargoGoal, 1058, 77, 20, G.mode === "cargo" && G.cargo < G.cargoGoal ? "#c23b54" : "#8a5a12", "left");
+  const clock = G.mode === "time" ? G.time.toFixed(1) + "s/par " + G.par + "s" : Math.floor(G.dist) + "/" + r.dist + "m";
+  text(clock, 1250, 77, 18, "#2f7f8f", "right");
+  if (G.combo > 1) outlined("COMBO ×" + G.combo, 640, 118, 34, "#ffd94d", "#b97a08");
+  if (G.fuel < 22) outlined("LOW FUEL — grab a red can!", 640, 150, 26, "#fff8ec", "#c23b54");
+  // controls hint
+  rr(352, 676, 576, 34, 17); ctx.fillStyle = "rgba(255,248,236,.82)"; ctx.fill();
+  text("W/S climb · dive    A/D throttle    SHIFT boost    P pause    drag to steer", 640, 694, 17, "#6b3a10", "center", 700);
+}
+function drawRingMini(x, y) {
+  ctx.beginPath(); ctx.arc(x, y, 12, 0, 6.283);
+  ctx.lineWidth = 5; ctx.strokeStyle = "#f2b63c"; ctx.stroke();
+}
+
+function drawFlight() {
+  ctx.save();
+  if (G.shake > 0) ctx.translate((Math.random() - 0.5) * G.shake, (Math.random() - 0.5) * G.shake);
+  drawSky(G.x);
+  // speed lines when boosting / fast
+  if (G.speed > plane().speed * 1.18) {
+    ctx.strokeStyle = "rgba(255,255,255,.65)"; ctx.lineWidth = 4; ctx.lineCap = "round";
+    for (let i = 0; i < 7; i++) {
+      const ly = 90 + ((i * 97 + G.t * 60) % 540), lx = 1280 - ((G.x * 2.2 + i * 263) % 1500);
+      ctx.beginPath(); ctx.moveTo(lx, ly); ctx.lineTo(lx + 90, ly); ctx.stroke();
+    }
+  }
+  for (const e of G.ents) {
+    const sx = PLANE_X + (e.x - G.x);
+    if (sx < -180 || sx > W + 180 || e.taken) continue;
+    if (e.kind === "ring") drawRing(sx, e.y, G.t);
+    else if (e.kind === "crate") drawCrate(sx, e.y + Math.sin(G.t * 1.7 + e.phase) * 9, G.t, e.phase);
+    else if (e.kind === "fuel") drawFuel(sx, e.y, G.t, e.phase);
+    else if (e.kind === "storm") drawStorm(sx, e.y, e.r, G.t, e.phase);
+    else if (e.kind === "bird") drawBird(sx, e.y + Math.sin(G.t * 6 + e.phase) * 12, G.t, e.phase);
+    else if (e.kind === "island") drawIsland(sx, e.y, e.r, G.t, e.phase);
+  }
+  const fx = PLANE_X + (G.goalPx - G.x);
+  if (fx > -220 && fx < W + 220) drawFinishArch(fx, G.t);
+  // plane (blink while invulnerable)
+  if (!(G.invuln > 0 && Math.floor(G.t * 12) % 2 === 0))
+    drawPlane(PLANE_X, G.y, 1.06, plane(), clamp(G.vy / 900, -0.42, 0.5), G.t, false);
+  if (G.hurt > 0) { ctx.fillStyle = "rgba(232,78,111," + (G.hurt * 0.35) + ")"; ctx.fillRect(0, 0, W, H); }
+  for (const pt of G.particles) {
+    ctx.globalAlpha = 1 - pt.t / pt.life;
+    ctx.beginPath(); ctx.arc(pt.x, pt.y, pt.r, 0, 6.283); ctx.fillStyle = pt.color; ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  for (const f of G.floats) outlined(f.text, f.x, f.y, 24, "#fff8ec", f.color, "left");
+  ctx.restore();
+  drawHUD();
+}
+
+/* ---------------- screens ---------------- */
+function panel(x, y, w, h) {
+  rr(x, y, w, h, 26); ctx.fillStyle = "rgba(255,248,236,.95)"; ctx.fill();
+  ctx.lineWidth = 4; ctx.strokeStyle = "rgba(138,75,22,.65)"; ctx.stroke();
+}
+function drawTitle() {
+  drawSky(G.t * 55);
+  // hero plane flying across the cover, big and labelled by its cargo
+  const bob = Math.sin(G.t * 1.6) * 12;
+  drawPlane(905, 315 + bob, 2.05, plane(), Math.sin(G.t * 1.6 + 0.6) * 0.07, G.t, false);
+  drawRing(1092, 228 + Math.sin(G.t * 2) * 8, G.t);
+  drawCrate(760, 452 + Math.sin(G.t * 1.7) * 8, G.t, 1.2);
+  drawBird(1085, 470 + Math.sin(G.t * 3) * 10, G.t, 2.1);
+  drawStorm(1185, 585, 46, G.t, 0.5);
+  // title block (left)
+  outlined("PEACH SKY", 92, 128, 96, "#ff8a5c", "#7a4214", "left");
+  outlined("POST", 92, 222, 96, "#2f7f8f", "#17454f", "left");
+  text("✉  Fly the mail. Thread the rings. Dodge the storms.", 96, 282, 25, "#6b3a10", "left", 800);
+  // feature checklist — every number below is real in the game
+  panel(88, 308, 520, 196);
+  const feats = [
+    "12 mail routes, Peachfield to the Golden Route",
+    "6 unlockable planes, Sparrow to Golden Albatross",
+    "3 modes: Route · Time Trial · Cargo Run",
+    "Golden rings, parachute cargo & fuel cans",
+    "Storm clouds, bird flocks & floating islands",
+  ];
+  feats.forEach((f, i) => {
+    text("✓", 116, 340 + i * 36, 25, "#2f9e62", "left", 900);
+    text(f, 148, 341 + i * 36, 21.5, "#5a3410", "left", 700);
+  });
+  // chips row (literal inventory)
+  let cx = 88;
+  cx += chip(cx, 524, "12 ROUTES", "#ffd94d") + 14;
+  cx += chip(cx, 524, "6 PLANES", "#a8e6c3") + 14;
+  cx += chip(cx, 524, "3 MODES", "#ffc4a3") + 14;
+  chip(cx, 524, "CARGO & STORMS", "#bfe8f5");
+  // menu buttons
+  button(88, 588, 250, 64, "▶  FLY ROUTE " + (Math.min(G.routeIdx, save.unlocked - 1) + 1), () => { G.screen = "routes"; });
+  button(358, 588, 200, 64, "🗺  ROUTES", () => { G.screen = "routes"; }, { fill: "#2f7f8f", hot: "#3d9db3" });
+  button(88, 664, 200, 48, "✈  HANGAR (" + PLANES.filter(p => totalStars() >= p.unlock).length + "/6)", () => { G.screen = "hangar"; }, { fill: "#e2607a", hot: "#ef7f97", size: 21 });
+  button(306, 664, 200, 48, "HOW TO PLAY", () => { G.screen = "help"; }, { fill: "#f2c14e", hot: "#ffd94d", fg: "#6b3a10", size: 21 });
+  // progress badge
+  rr(1032, 24, 224, 52, 26); ctx.fillStyle = "rgba(255,248,236,.94)"; ctx.fill();
+  ctx.lineWidth = 3; ctx.strokeStyle = "rgba(138,75,22,.6)"; ctx.stroke();
+  star(1066, 50, 15, true);
+  text(totalStars() + " / 36 stars", 1092, 51, 23, "#6b3a10", "left", 900);
+  text("W/S climb · dive — A/D throttle — SHIFT boost — drag to steer", 905, 700, 18, "rgba(107,58,16,.9)", "center", 700);
+}
+function drawRoutes() {
+  drawSky(G.t * 30);
+  panel(56, 36, 1168, 648);
+  outlined("CHOOSE YOUR ROUTE", 640, 84, 46, "#ff8a5c", "#7a4214");
+  text("Mode:", 120, 138, 23, "#6b3a10", "left", 900);
+  MODES.forEach((m, i) => {
+    const sel = G.mode === m.id;
+    button(205 + i * 215, 114, 200, 50, (sel ? "● " : "○ ") + m.name, () => { G.mode = m.id; },
+      { fill: sel ? "#ff8a5c" : "#ffe3c2", hot: "#ffb37e", fg: sel ? "#fff8ec" : "#6b3a10", size: 22 });
+  });
+  text(MODES.find(m => m.id === G.mode).blurb, 640, 188, 20, "#2f7f8f", "center", 700);
+  ROUTES.forEach((r, i) => {
+    const col = i % 4, row = Math.floor(i / 4);
+    const x = 92 + col * 284, y = 214 + row * 128, w = 268, h = 114;
+    const locked = i >= save.unlocked, stars = save.stars[i] || 0;
+    const hot = G.hover && G.hover.x >= x && G.hover.x <= x + w && G.hover.y >= y && G.hover.y <= y + h;
+    rr(x, y, w, h, 18);
+    ctx.fillStyle = locked ? "#efe4d0" : hot ? "#fff0d6" : "#fffaf0"; ctx.fill();
+    ctx.lineWidth = 3; ctx.strokeStyle = locked ? "#c9b896" : "#d99a4e"; ctx.stroke();
+    const P = PALETTES[i % PALETTES.length];
+    rr(x + 12, y + 12, 52, 52, 12); ctx.fillStyle = P.top; ctx.fill();
+    text(locked ? "🔒" : "✈", x + 38, y + 39, 26, "#c2541f", "center", 900);
+    text((i + 1) + ". " + r.name, x + 76, y + 26, 20, locked ? "#a08b68" : "#5a3410", "left", 900);
+    text(r.from + " → " + r.to, x + 76, y + 52, 15, locked ? "#b3a07c" : "#2f7f8f", "left", 700);
+    text(r.dist + "m · 📦" + r.cargo + (r.storm > 0.45 ? " · stormy" : r.storm > 0.15 ? " · breezy" : " · calm"),
+      x + 14, y + 88, 15.5, locked ? "#b3a07c" : "#8a5a2b", "left", 700);
+    for (let s = 0; s < 3; s++) star(x + w - 70 + s * 24, y + 88, 10.5, s < stars);
+    if (!locked) G.buttons.push({ x, y, w, h, action: () => startFlight(i, G.mode, G.planeIdx, G.seed) });
+  });
+  button(92, 612, 190, 52, "← BACK", () => { G.screen = "title"; }, { fill: "#2f7f8f", hot: "#3d9db3", size: 22 });
+  text("Plane: " + plane().name + "  ·  ★ " + totalStars() + "/36  ·  finish a route to unlock the next", 640, 639, 20, "#6b3a10", "center", 700);
+  button(998, 612, 190, 52, "✈ HANGAR", () => { G.screen = "hangar"; }, { fill: "#e2607a", hot: "#ef7f97", size: 22 });
+}
+function drawHangar() {
+  drawSky(G.t * 30);
+  panel(56, 36, 1168, 648);
+  outlined("THE HANGAR — 6 PLANES", 640, 84, 46, "#2f7f8f", "#17454f");
+  text("Earn ★ stars on routes to unlock new planes. You have ★ " + totalStars() + " / 36.", 640, 128, 21, "#6b3a10", "center", 700);
+  PLANES.forEach((p, i) => {
+    const col = i % 3, row = Math.floor(i / 3);
+    const x = 92 + col * 380, y = 156 + row * 226, w = 364, h = 210;
+    const locked = totalStars() < p.unlock, sel = G.planeIdx === i;
+    rr(x, y, w, h, 20);
+    ctx.fillStyle = sel ? "#fff0d6" : "#fffaf0"; ctx.fill();
+    ctx.lineWidth = sel ? 5 : 3; ctx.strokeStyle = sel ? "#ff8a5c" : "#d99a4e"; ctx.stroke();
+    const sky = ctx.createLinearGradient(0, y, 0, y + 104);
+    sky.addColorStop(0, "#a8dcf2"); sky.addColorStop(1, "#ffe9d2");
+    rr(x + 12, y + 12, w - 24, 96, 14); ctx.fillStyle = sky; ctx.fill();
+    drawPlane(x + w / 2, y + 62, 1.12, p, 0, G.t + i, locked);
+    if (locked) outlined("🔒 ★ " + p.unlock, x + w / 2, y + 60, 34, "#fff8ec", "#6b3a10");
+    text(p.name + (sel ? "  ● FLYING" : ""), x + w / 2, y + 130, 24, "#5a3410", "center", 900);
+    text(p.blurb, x + w / 2, y + 156, 16.5, "#8a5a2b", "center", 600);
+    const stats = "♥".repeat(p.hearts) + "   speed " + Math.round(p.speed / 3.65) + "   agility " + Math.round(p.agility * 82) + "   tank " + p.tank;
+    text(stats, x + w / 2, y + 184, 17.5, "#2f7f8f", "center", 800);
+    if (!locked) G.buttons.push({ x, y, w, h, action: () => { G.planeIdx = i; save.plane = i; persist(); } });
+  });
+  button(92, 612, 190, 52, "← BACK", () => { G.screen = "title"; }, { fill: "#2f7f8f", hot: "#3d9db3", size: 22 });
+  button(998, 612, 190, 52, "🗺 ROUTES →", () => { G.screen = "routes"; }, { size: 22 });
+}
+function drawHelp() {
+  drawSky(G.t * 30);
+  panel(240, 60, 800, 600);
+  outlined("HOW TO FLY THE POST", 640, 116, 42, "#ff8a5c", "#7a4214");
+  const rows = [
+    ["W / ↑  ·  S / ↓", "climb and dive (or hold & drag with mouse / finger)"],
+    ["A / ←  ·  D / →", "throttle down and up — faster burns more fuel"],
+    ["SHIFT / SPACE", "boost: big speed, thirsty engine"],
+    ["P  ·  R  ·  M", "pause · restart route · mute"],
+    ["◎ Golden ring", "+100 and combo ×2…×8. In Time Trial: −1 second"],
+    ["📦 Cargo crate", "+250 and a sip of fuel. Cargo Run needs them all"],
+    ["⛽ Fuel can", "+34 fuel. Empty tank = quiet landing = route failed"],
+    ["⛈ Storm cloud", "−1 ♥ and a shove. Later routes are full of them"],
+    ["🐦 Bird flock", "−1 ♥. They fly straight at you — climb or dive away"],
+    ["🏝 Floating island", "−1 ♥ and a bounce. Pretty, but solid"],
+    ["★ Stars", "finish + thread 55% of rings + a clean / fast / full-cargo run"],
+  ];
+  rows.forEach((row, i) => {
+    const y = 168 + i * 40;
+    text(row[0], 300, y, 21, "#c2541f", "left", 900);
+    text(row[1], 560, y, 19.5, "#5a3410", "left", 600);
+  });
+  button(490, 592, 300, 54, "← BACK TO COVER", () => { G.screen = "title"; }, { fill: "#2f7f8f", hot: "#3d9db3", size: 22 });
+}
+function drawPause() {
+  drawFlight();
+  ctx.fillStyle = "rgba(90,52,16,.45)"; ctx.fillRect(0, 0, W, H);
+  panel(390, 190, 500, 340);
+  outlined("PAUSED", 640, 256, 52, "#ff8a5c", "#7a4214");
+  text(route().name + " · " + MODES.find(m => m.id === G.mode).name + " · score " + G.score, 640, 306, 21, "#6b3a10", "center", 700);
+  button(490, 336, 300, 56, "▶ RESUME (P)", () => { G.screen = "play"; });
+  button(490, 404, 300, 56, "↻ RESTART (R)", () => startFlight(), { fill: "#f2c14e", hot: "#ffd94d", fg: "#6b3a10" });
+  button(490, 472, 300, 56, "🗺 ROUTES", () => { G.screen = "routes"; }, { fill: "#2f7f8f", hot: "#3d9db3" });
+}
+function drawEnd() {
+  const res = G.result || { won: false, stars: 0 };
+  drawSky(G.t * 40);
+  if (res.won) {
+    drawPlane(640, 210 + Math.sin(G.t * 2) * 9, 1.7, plane(), Math.sin(G.t * 2 + 0.5) * 0.06, G.t, false);
+    drawRing(395, 190, G.t); drawRing(890, 190, G.t);
+    for (let i = 0; i < 3; i++) star(560 + i * 80, 330, 34, i < res.stars);
+    outlined("DELIVERED! " + route().to.toUpperCase() + " ✓", 640, 410, 52, "#2f9e62", "#14532d");
+  } else {
+    drawPlane(640, 235, 1.5, plane(), 0.34, G.t, true);
+    outlined("ROUTE FAILED", 640, 372, 56, "#e84e6f", "#6e1428");
+    // wrap the fail reason
+    const words = (G.failReason || "").split(" "); let line = "", ly = 424;
+    for (const w of words) {
+      if ((line + " " + w).length > 62) { text(line, 640, ly, 22, "#5a3410", "center", 700); ly += 30; line = w; }
+      else line = line ? line + " " + w : w;
+    }
+    if (line) text(line, 640, ly, 22, "#5a3410", "center", 700);
+  }
+  panel(340, res.won ? 448 : 486, 600, 108);
+  const py = res.won ? 448 : 486;
+  text("◎ Rings " + res.rings + "/" + res.ringsTotal + "     📦 Cargo " + res.cargo + "/" + res.cargoGoal +
+       "     ♥ " + Math.max(0, res.hearts) + "     ⛽ " + res.fuel, 640, py + 32, 23, "#5a3410", "center", 800);
+  text((G.mode === "time" ? "Time " + res.time.toFixed(1) + "s (par " + res.par + "s)     " : "") +
+       "SCORE " + (res.score || 0).toLocaleString("en-US") + "     ★ total " + totalStars() + "/36", 640, py + 72, 23, "#c2541f", "center", 900);
+  const by = py + 126;
+  if (res.won && G.routeIdx < 11)
+    button(300, by, 300, 58, "NEXT ROUTE →", () => startFlight(G.routeIdx + 1, G.mode, G.planeIdx, G.seed + 1));
+  else
+    button(300, by, 300, 58, "↻ FLY AGAIN (R)", () => startFlight(G.routeIdx, G.mode, G.planeIdx, G.seed + 1));
+  button(640, by, 300, 58, "🗺 ROUTES", () => { G.screen = "routes"; }, { fill: "#2f7f8f", hot: "#3d9db3" });
+}
+
+/* ---------------- input + main loop ---------------- */
+function canvasPos(ev) {
+  const r = cv.getBoundingClientRect();
+  const cx = (ev.touches ? ev.touches[0].clientX : ev.clientX);
+  const cy = (ev.touches ? ev.touches[0].clientY : ev.clientY);
+  return { x: (cx - r.left) / r.width * W, y: (cy - r.top) / r.height * H };
+}
+cv.addEventListener("pointermove", ev => {
+  const p = canvasPos(ev); G.hover = p;
+  if (G.pointer) G.pointer = p;
+});
+cv.addEventListener("pointerdown", ev => {
+  const p = canvasPos(ev); G.hover = p;
+  for (let i = G.buttons.length - 1; i >= 0; i--) {
+    const b = G.buttons[i];
+    if (p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h) { sfx.click(); b.action(); return; }
+  }
+  if (G.screen === "play") G.pointer = p;
+});
+window.addEventListener("pointerup", () => { G.pointer = null; });
+cv.addEventListener("touchmove", ev => ev.preventDefault(), { passive: false });
+window.addEventListener("keydown", ev => {
+  G.keys[ev.code] = true;
+  if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(ev.code)) ev.preventDefault();
+  if (ev.code === "KeyM") { save.muted = !save.muted; persist(); }
+  if (ev.code === "KeyP" || ev.code === "Escape") {
+    if (G.screen === "play") G.screen = "pause";
+    else if (G.screen === "pause") G.screen = "play";
+    else if (ev.code === "Escape") G.screen = "title";
+  }
+  if (ev.code === "KeyR" && ["play", "pause", "win", "over"].includes(G.screen))
+    startFlight(G.routeIdx, G.mode, G.planeIdx, G.seed + 1);
+  if (ev.code === "Enter") {
+    if (G.screen === "title") G.screen = "routes";
+    else if (G.screen === "routes") startFlight(Math.min(G.routeIdx, save.unlocked - 1), G.mode, G.planeIdx, G.seed);
+    else if (G.screen === "win" && G.routeIdx < 11) startFlight(G.routeIdx + 1, G.mode, G.planeIdx, G.seed + 1);
+    else if (G.screen === "over") startFlight(G.routeIdx, G.mode, G.planeIdx, G.seed + 1);
+  }
+});
+window.addEventListener("keyup", ev => { G.keys[ev.code] = false; });
+
+function draw() {
+  G.buttons = [];
+  if (G.screen === "title") drawTitle();
+  else if (G.screen === "routes") drawRoutes();
+  else if (G.screen === "hangar") drawHangar();
+  else if (G.screen === "help") drawHelp();
+  else if (G.screen === "play") drawFlight();
+  else if (G.screen === "pause") drawPause();
+  else if (G.screen === "win" || G.screen === "over") drawEnd();
+}
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  G.t += dt;
+  if (G.screen === "play") stepFlight(dt, playerInput());
+  draw();
+  requestAnimationFrame(frame);
+}
+
+/* ---------------- screenshot staging (?shot=start|play|routes|end&seed=n) ---------------- */
+const qs = new URLSearchParams(location.search);
+const seedParam = parseInt(qs.get("seed") || "1", 10) || 1;
+G.seed = seedParam;
+const shot = qs.get("shot");
+if (shot === "start") {
+  save.stars = { 0: 3, 1: 3, 2: 2, 3: 2, 4: 1 }; save.unlocked = 8; G.planeIdx = 0; G.screen = "title"; G.t = 2.4;
+} else if (shot === "routes") {
+  save.stars = { 0: 3, 1: 3, 2: 2, 3: 2, 4: 1, 5: 2 }; save.unlocked = 8; G.mode = "cargo"; G.screen = "routes"; G.t = 2.4;
+} else if (shot === "play") {
+  save.unlocked = 12;
+  // deterministically search seeds for a lively frame: rings ahead, a hazard,
+  // a crate, cargo already aboard and a combo running
+  let staged = false;
+  for (let s = seedParam; s < seedParam + 24 && !staged; s++) {
+    startFlight(7, "route", 0, s);
+    for (let i = 0; i < 60 * 30 && G.screen === "play"; i++) {
+      stepFlight(1 / 60, autopilotInput());
+      if (i < 60 * 8) continue;
+      const ahead = k => G.ents.filter(e => e.kind === k && !e.taken && e.x - G.x > 180 && e.x - G.x < 900).length;
+      if (ahead("ring") >= 2 && ahead("crate") >= 1 && (ahead("storm") >= 1 || ahead("island") >= 1)
+          && G.cargo >= 2 && G.combo >= 2 && G.y > 170 && G.y < 520) { staged = true; break; }
+    }
+  }
+  G.t = 14;
+} else if (shot === "end") {
+  save.stars = { 0: 3, 1: 3 }; save.unlocked = 12; startFlight(2, "route", 0, seedParam);
+  for (let i = 0; i < 60 * 90 && G.screen === "play"; i++) stepFlight(1 / 60, autopilotInput());
+  G.t = 20;
+}
+draw();
+requestAnimationFrame(frame);
+
+/* hooks for automated playtests (not used by the game itself) */
+window.PSP = {
+  G, PLANES, ROUTES, MODES, startFlight, stepFlight, autopilotInput, totalStars,
+  setSave(s) { save = Object.assign(save, s); },
+};
+</script>
+</body>
+</html>
